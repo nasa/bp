@@ -147,8 +147,31 @@ CFE_Status_t BPNode_WakeupProcess(void)
     return Status;
 }
 
+/* Whether BPNode_AppInit has installed BPNode_AppExit, which frees the memory pool */
+static bool BPNode_AppExitInstalled;
+
+static CFE_Status_t BPNode_AppInitSteps(void);
+
 /* App initialization activities */
 CFE_Status_t BPNode_AppInit(void)
+{
+    CFE_Status_t Status;
+
+    BPNode_AppExitInstalled = false;
+
+    Status = BPNode_AppInitSteps();
+
+    /* Child tasks only use the pool once started, after a successful init */
+    if (Status != CFE_SUCCESS && !BPNode_AppExitInstalled)
+    {
+        free(BPNode_AppData.MemPool);
+        BPNode_AppData.MemPool = NULL;
+    }
+
+    return Status;
+}
+
+static CFE_Status_t BPNode_AppInitSteps(void)
 {
     CFE_Status_t   Status;
     BPLib_Status_t BpStatus;
@@ -391,6 +414,7 @@ CFE_Status_t BPNode_AppInit(void)
 
         return OsStatus;
     }
+    BPNode_AppExitInstalled = true;
 
     /* Add and start all applications set to be loaded at startup */
     for (i = 0; i < BPLIB_MAX_NUM_CHANNELS; i++)

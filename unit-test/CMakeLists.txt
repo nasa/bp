@@ -66,3 +66,9 @@ foreach(SRCFILE ${APP_SRC_FILES})
     add_cfe_coverage_dependency(bpnode "${UNIT_NAME}" bplib)
 
 endforeach()
+
+# Route bpnode_app.c's malloc and free through counting wrappers in bpnode_app_tests.c
+target_compile_definitions(coverage-bpnode-bpnode_app-object PRIVATE
+    malloc=UT_BPNode_Malloc
+    free=UT_BPNode_Free
+)
