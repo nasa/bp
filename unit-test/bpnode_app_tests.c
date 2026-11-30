@@ -27,10 +27,41 @@
 ** Include Files
 */
 
+#include <stdlib.h>
+
 #include "bplib.h"
 #include "bpnode_test_utils.h"
 #include "fwp_tablep.h"
 #include "fwp_dp.h"
+
+/* bpnode_app.c's malloc and free, renamed in unit-test/CMakeLists.txt */
+void *UT_BPNode_Malloc(size_t Size);
+void  UT_BPNode_Free(void *Ptr);
+
+/* Blocks bpnode_app.c has allocated and not yet freed */
+static int32 UT_BPNode_HeldBlocks;
+
+void *UT_BPNode_Malloc(size_t Size)
+{
+    void *Ptr = malloc(Size);
+
+    if (Ptr != NULL)
+    {
+        UT_BPNode_HeldBlocks++;
+    }
+
+    return Ptr;
+}
+
+void UT_BPNode_Free(void *Ptr)
+{
+    if (Ptr != NULL)
+    {
+        UT_BPNode_HeldBlocks--;
+    }
+
+    free(Ptr);
+}
 
 /*
 ** Function Definitions
@@ -568,6 +599,81 @@ void Test_BPNode_AppExit_Nominal(void)
                             context_BPLib_EM_SendEvent[0].Spec, BPLIB_EM_EXPANDED_EVENT_SIZE);
 }
 
+/* Test that BPNode_AppInit frees the memory pool when it fails before installing BPNode_AppExit */
+void Test_BPNode_AppInit_FailureFreesMemPool(void)
+{
+    struct
+    {
+        const char   *Where;
+        UT_EntryKey_t FuncKey;
+        int32         FailingCall;
+        int32         Retcode;
+    } Cases[] = {
+        {"BPLib_NC_Init", UT_KEY(BPLib_NC_Init), 1, BPLIB_NC_INIT_ERR},
+        {"command pipe creation", UT_KEY(CFE_SB_CreatePipe), 1, CFE_SB_BAD_ARGUMENT},
+        {"wakeup pipe creation", UT_KEY(CFE_SB_CreatePipe), 2, CFE_SB_BAD_ARGUMENT},
+        {"command subscription", UT_KEY(CFE_SB_SubscribeEx), 1, CFE_SB_BAD_ARGUMENT},
+        {"wakeup subscription", UT_KEY(CFE_SB_SubscribeEx), 2, CFE_SB_BAD_ARGUMENT},
+        {"start-work notification", UT_KEY(BPNode_NotifInit), 1, OS_ERROR},
+        {"task-init notification", UT_KEY(BPNode_NotifInit), 2, OS_ERROR},
+        {"task-exit notification", UT_KEY(BPNode_NotifInit), 3, OS_ERROR},
+        {"clean-storage notification", UT_KEY(BPNode_NotifInit), 4, OS_ERROR},
+        {"ADU in task creation", UT_KEY(BPNode_AduInCreateTasks), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"ADU out task creation", UT_KEY(BPNode_AduOutCreateTasks), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"CLA in task creation", UT_KEY(BPNode_ClaInCreateTasks), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"CLA out task creation", UT_KEY(BPNode_ClaOutCreateTasks), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"generic worker task creation", UT_KEY(BPNode_GenWorkerCreateTasks), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"maintenance task creation", UT_KEY(BPNode_MaintCreateTask), 1, CFE_ES_ERR_CHILD_TASK_CREATE},
+        {"waiting for the child tasks", UT_KEY(BPNode_NotifWaitExact), 1, OS_ERROR},
+        {"delete handler installation", UT_KEY(OS_TaskInstallDeleteHandler), 1, OS_ERR_INVALID_ID},
+    };
+    size_t       i;
+    int32        HeldBefore;
+    CFE_Status_t Status;
+
+    for (i = 0; i < sizeof(Cases) / sizeof(Cases[0]); i++)
+    {
+        BPNode_UT_Setup();
+        UT_SetDeferredRetcode(Cases[i].FuncKey, Cases[i].FailingCall, Cases[i].Retcode);
+
+        HeldBefore = UT_BPNode_HeldBlocks;
+        Status     = BPNode_AppInit();
+
+        UtAssert_True(Status == Cases[i].Retcode, "BPNode_AppInit fails at %s (Status = %ld, expected %ld)",
+                      Cases[i].Where, (long)Status, (long)Cases[i].Retcode);
+        UtAssert_True(UT_BPNode_HeldBlocks == HeldBefore,
+                      "BPNode_AppInit frees the memory pool after failing at %s (%ld block(s) still held)",
+                      Cases[i].Where, (long)(UT_BPNode_HeldBlocks - HeldBefore));
+    }
+}
+
+/* Test that after a failure past the delete handler, BPNode_AppExit alone frees the pool */
+void Test_BPNode_AppInit_LateFailureLeavesPoolToAppExit(void)
+{
+    int32 HeldBefore = UT_BPNode_HeldBlocks;
+
+    TestChanTbl.Configs[0].AddAutomatically = true;
+    UT_SetDeferredRetcode(UT_KEY(BPLib_PI_StartApplication), 1, BPLIB_ERROR);
+
+    UtAssert_INT32_EQ(BPNode_AppInit(), BPLIB_ERROR);
+    UtAssert_INT32_EQ(UT_BPNode_HeldBlocks - HeldBefore, 1);
+
+    BPNode_AppExit();
+    UtAssert_INT32_EQ(UT_BPNode_HeldBlocks - HeldBefore, 0);
+}
+
+/* Test that BPNode_AppExit frees the memory pool after a successful init */
+void Test_BPNode_AppExit_FreesMemPool(void)
+{
+    int32 HeldBefore = UT_BPNode_HeldBlocks;
+
+    UtAssert_INT32_EQ(BPNode_AppInit(), CFE_SUCCESS);
+    UtAssert_INT32_EQ(UT_BPNode_HeldBlocks - HeldBefore, 1);
+
+    BPNode_AppExit();
+    UtAssert_INT32_EQ(UT_BPNode_HeldBlocks - HeldBefore, 0);
+}
+
 /* Test app exit in nominal case */
 void Test_BPNode_AppExit_NotifErr(void)
 {
@@ -624,4 +730,7 @@ void UtTest_Setup(void)
     
     ADD_TEST(Test_BPNode_AppExit_Nominal);
     ADD_TEST(Test_BPNode_AppExit_NotifErr);
+    ADD_TEST(Test_BPNode_AppInit_FailureFreesMemPool);
+    ADD_TEST(Test_BPNode_AppInit_LateFailureLeavesPoolToAppExit);
+    ADD_TEST(Test_BPNode_AppExit_FreesMemPool);
 }
