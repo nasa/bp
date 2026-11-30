@@ -508,7 +508,8 @@ void BPNode_AppExit(void)
     BPNode_NotifDestroy(&BPNode_AppData.ChildTaskExitNotif);
     BPNode_NotifDestroy(&BPNode_AppData.ChildTaskCleanStorNotif);
 
-    /* Cleanup QM and MEM */
+    /* Cleanup STOR, QM and MEM */
+    BPLib_STOR_Destroy(&BPNode_AppData.BplibInst);
     BPLib_QM_QueueTableDestroy(&BPNode_AppData.BplibInst);
     BPLib_MEM_PoolDestroy(&BPNode_AppData.BplibInst.pool);
     free(BPNode_AppData.MemPool);

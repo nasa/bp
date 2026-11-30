@@ -568,6 +568,14 @@ void Test_BPNode_AppExit_Nominal(void)
                             context_BPLib_EM_SendEvent[0].Spec, BPLIB_EM_EXPANDED_EVENT_SIZE);
 }
 
+/* Test that app exit closes the BPLib storage */
+void Test_BPNode_AppExit_DestroysStorage(void)
+{
+    BPNode_AppExit();
+
+    UtAssert_STUB_COUNT(BPLib_STOR_Destroy, 1);
+}
+
 /* Test app exit in nominal case */
 void Test_BPNode_AppExit_NotifErr(void)
 {
@@ -624,4 +632,5 @@ void UtTest_Setup(void)
     
     ADD_TEST(Test_BPNode_AppExit_Nominal);
     ADD_TEST(Test_BPNode_AppExit_NotifErr);
+    ADD_TEST(Test_BPNode_AppExit_DestroysStorage);
 }
